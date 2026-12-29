@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="icon" href="data:," 
+<title>贪吃蛇 · 手机网页游戏</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --line: #334155;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --green: #22c55e;
+    --red: #ef4444;
+    --accent: #38bdf8;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    overscroll-behavior: none;
+  }
+  body {
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+    background: radial-gradient(circle at top, #1e3a5f 0%, var(--bg) 60%);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .wrap {
+    width: min(94vw, 460px);
+    padding: 14px;
+    background: rgba(30, 41, 59, 0.78);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  }
+  h1 {
+    margin: 0 0 12px;
+    font-size: 21px;
+    letter-spacing: 2px;
+    text-align: center;
+  }
+  .hud {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .hud span {
+    min-width: 76px;
+  }
+  .hud b { color: var(--text); font-size: 17px; margin-left: 4px; }
+  #status { color: var(--accent); text-align: right; }
+  canvas {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    background: #0b1120;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    touch-action: none;
+  }
+  .controls {
+    margin-top: 14px;
+  }
+  .dpad {
+    display: grid;
+    grid-template-columns: repeat(3, 62px);
+    justify-content: center;
+    gap: 8px;
+  }
+  .pad, .actions button {
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--text);
+    border-radius: 18px;
+    font: inherit;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .pad {
+    width: 62px;
+    height: 62px;
+    font-size: 23px;
+    display: grid;
+    place-items: center;
+  }
+  .pad:active, .actions button:active {
+    background: #334155;
+    transform: scale(0.96);
+  }
+  .actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .actions button {
+    flex: 1;
+    height: 48px;
+    font-size: 16px;
+    color: var(--text);
+  }
+  .hint {
+    margin-top: 12px;
+    color: var(--muted);
+    font-size: 12px;
+    text-align: center;
+    line-height: 1.7;
+  }
+  @media (max-height: 720px) {
+    .wrap { padding: 10px; }
+    .dpad { grid-template-columns: repeat(3, 54px); gap: 6px; }
+    .pad { width: 54px; height: 54px; }
+    .actions button { height: 42px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>贪吃蛇</h1>
+  <div class="hud">
+    <span>得分<b id="score">0</b></span>
+    <span>最高<b id="best">0</b></span>
+    <span id="status">运行中</span>
+  </div>
+  <canvas id="game" width="480" height="480"></canvas>
+
+  <div class="controls">
+    <div class="dpad" aria-label="方向控制">
+      <span></span>
+      <button class="pad" data-dir="up" aria-label="向上">▲</button>
+      <span></span>
+      <button class="pad" data-dir="left" aria-label="向左">◀</button>
+      <button class="pad" data-dir="down" aria-label="向下">▼</button>
+      <button class="pad" data-dir="right" aria-label="向右">▶</button>
+    </div>
+    <div class="actions">
+      <button id="pauseBtn" type="button">暂停</button>
+      <button id="restartBtn" type="button">重开</button>
+    </div>
+  </div>
+
+  <div class="hint">屏幕按钮或滑动控制 · 空格暂停 · 回车重开</div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const scoreEl = document.getElementById('score');
+  const bestEl = document.getElementById('best');
+  const statusEl = document.getElementById('status');
+  const pauseBtn = document.getElementById('pauseBtn');
+  const restartBtn = document.getElementById('restartBtn');
+
+  const GRID = 20;
+  const CELL = canvas.width / GRID;
+  const BASE_INTERVAL = 130;
+  const MIN_INTERVAL = 68;
+
+  let snake, dir, queue, food, score, best, dead, paused, timer, touchStart;
+
+  best = Number(localStorage.getItem('zero-snake-best') || 0);
+  bestEl.textContent = best;
+
+  function setPaused(next) {
+    paused = next;
+    pauseBtn.textContent = paused ? '继续' : '暂停';
+    statusEl.textContent = paused ? '已暂停' : '运行中';
+  }
+
+  function reset() {
+    snake = [{ x: 10, y: 10 }, { x: 9, y: 10 }, { x: 8, y: 10 }];
+    dir = { x: 1, y: 0 };
+    queue = [];
+    score = 0;
+    dead = false;
+    statusEl.textContent = '运行中';
+    scoreEl.textContent = '0';
+    placeFood();
+    clearInterval(timer);
+    timer = setInterval(tick, currentInterval());
+    setPaused(false);
+    draw();
+  }
+
+  function currentInterval() {
+    return Math.max(MIN_INTERVAL, BASE_INTERVAL - score * 2);
+  }
+
+  function placeFood() {
+    do {
+      food = {
+        x: Math.floor(Math.random() * GRID),
+        y: Math.floor(Math.random() * GRID),
+      };
+    } while (snake.some(p => p.x === food.x && p.y === food.y));
+  }
+
+  function tick() {
+    if (paused || dead) return;
+
+    while (queue.length) {
+      const next = queue.shift();
+      const opposite = next.x === -dir.x && next.y === -dir.y;
+      if (!opposite && (next.x !== dir.x || next.y !== dir.y)) {
+        dir = next;
+        break;
+      }
+    }
+
+    const head = { x: snake[0].x + dir.x, y: snake[0].y + dir.y };
+
+    const hitWall = head.x < 0 || head.x >= GRID || head.y < 0 || head.y >= GRID;
+    const hitSelf = snake.some(p => p.x === head.x && p.y === head.y);
+    if (hitWall || hitSelf) {
+      dead = true;
+      statusEl.textContent = '游戏结束';
+      if (score > best) {
+        best = score;
+        localStorage.setItem('zero-snake-best', String(best));
+        bestEl.textContent = best;
+      }
+      draw();
+      return;
+    }
+
+    snake.unshift(head);
+    if (head.x === food.x && head.y === food.y) {
+      score += 10;
+      scoreEl.textContent = score;
+      placeFood();
+      clearInterval(timer);
+      timer = setInterval(tick, currentInterval());
+    } else {
+      snake.pop();
+    }
+    draw();
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    ctx.strokeStyle = 'rgba(51, 65, 85, 0.45)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < GRID; i++) {
+      ctx.beginPath();
+      ctx.moveTo(i * CELL, 0);
+      ctx.lineTo(i * CELL, canvas.height);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i * CELL);
+      ctx.lineTo(canvas.width, i * CELL);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.arc(food.x * CELL + CELL / 2, food.y * CELL + CELL / 2, CELL * 0.34, 0, Math.PI * 2);
+    ctx.fill();
+
+    snake.forEach((p, i) => {
+      ctx.fillStyle = i === 0 ? '#4ade80' : '#22c55e';
+      const pad = 2;
+      roundRect(p.x * CELL + pad, p.y * CELL + pad, CELL - pad * 2, CELL - pad * 2, 6);
+      ctx.fill();
+    });
+
+    if (dead) {
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.72)';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 28px system-ui, sans-serif';
+      ctx.fillText('游戏结束', canvas.width / 2, canvas.height / 2 - 12);
+      ctx.font = '16px system-ui, sans-serif';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('点“重开”或按回车', canvas.width / 2, canvas.height / 2 + 22);
+    }
+  }
+
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y + h, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function pushDir(x, y) {
+    if (queue.length < 3) queue.push({ x, y });
+  }
+
+  const dirMap = {
+    up: [0, -1],
+    down: [0, 1],
+    left: [-1, 0],
+    right: [1, 0],
+  };
+
+  document.querySelectorAll('[data-dir]').forEach(btn => {
+    btn.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      const [x, y] = dirMap[btn.dataset.dir];
+      pushDir(x, y);
+    });
+  });
+
+  pauseBtn.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    if (!dead) setPaused(!paused);
+  });
+
+  restartBtn.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    reset();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    const key = e.key.toLowerCase();
+    if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(e.key.toLowerCase()) || ['w', 'a', 's', 'd'].includes(key)) {
+      e.preventDefault();
+    }
+    if (dead && e.key === 'Enter') { reset(); return; }
+    if (key === ' ') {
+      if (!dead) setPaused(!paused);
+      return;
+    }
+    if (key === 'arrowup' || key === 'w') pushDir(0, -1);
+    else if (key === 'arrowdown' || key === 's') pushDir(0, 1);
+    else if (key === 'arrowleft' || key === 'a') pushDir(-1, 0);
+    else if (key === 'arrowright' || key === 'd') pushDir(1, 0);
+  });
+
+  canvas.addEventListener('touchstart', (e) => {
+    const t = e.touches[0];
+    touchStart = { x: t.clientX, y: t.clientY };
+  }, { passive: true });
+
+  canvas.addEventListener('touchend', (e) => {
+    if (!touchStart) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - touchStart.x;
+    const dy = t.clientY - touchStart.y;
+    if (Math.abs(dx) < 24 && Math.abs(dy) < 24) return;
+    if (Math.abs(dx) > Math.abs(dy)) pushDir(dx > 0 ? 1 : -1, 0);
+    else pushDir(0, dy > 0 ? 1 : -1);
+    touchStart = null;
+  }, { passive: true });
+
+  [canvas, document.querySelector('.controls')].forEach(el => {
+    el.addEventListener('contextmenu', e => e.preventDefault());
+  });
+
+  reset();
+})();
+</script>
+</body>
+</html>
